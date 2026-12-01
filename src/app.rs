@@ -264,11 +264,10 @@ impl App {
             for st in states.iter_mut() {
                 st.value.clear();
             }
-            for (name, value) in &cfg.parameters {
-                if let Some(i) = params::index_of(name) {
-                    states[i].adopt(value);
-                }
-            }
+            params::apply_saved(
+                &mut states,
+                cfg.parameters.iter().map(|(k, v)| (k.as_str(), v.as_str())),
+            );
         }
 
         let mut app = Self {
@@ -687,7 +686,7 @@ impl App {
             return;
         };
 
-        let args = params::build_args(&self.states, &self.cfg.extra_args);
+        let args = params::build_args_for(&self.states, &self.cfg.extra_args, version.build);
         let host = self.cfg.host.clone();
         let port = self.cfg.port.clone();
         self.speeds = Speeds::default();
@@ -1400,6 +1399,7 @@ impl App {
             port: &self.cfg.port,
             states: &self.states,
             extra: &self.cfg.extra_args,
+            build: self.version().and_then(|v| v.build),
         };
         if one_line {
             cmd.one_line(masked)

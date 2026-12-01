@@ -218,6 +218,17 @@ pub fn tags(profile: &LaunchProfile) -> Vec<Tag> {
             primary: false,
         });
     }
+    if get("--cpu-moe").is_some() {
+        out.push(Tag {
+            text: "MoE CPU".into(),
+            primary: false,
+        });
+    } else if let Some(n) = get("--n-cpu-moe") {
+        out.push(Tag {
+            text: format!("MoE CPU ×{n}"),
+            primary: false,
+        });
+    }
     match (get("--cache-type-k"), get("--cache-type-v")) {
         (Some(k), Some(v)) if k == v => out.push(Tag {
             text: format!("KV {k}"),
@@ -240,6 +251,12 @@ pub fn tags(profile: &LaunchProfile) -> Vec<Tag> {
     if get("--flash-attn") == Some("on") {
         out.push(Tag {
             text: "FA".into(),
+            primary: false,
+        });
+    }
+    if let Some(lm) = get("--load-mode").filter(|m| *m != "auto") {
+        out.push(Tag {
+            text: format!("load {lm}"),
             primary: false,
         });
     }
@@ -388,6 +405,16 @@ mod tests {
         );
         let texts: Vec<&str> = t.iter().map(|t| t.text.as_str()).collect();
         assert_eq!(texts, ["ctx 64k", "ngl 999", "KV q8_0", "FA"]);
+    }
+
+    #[test]
+    fn moe_offload_is_tagged() {
+        let texts = |pairs: &[(&str, &str)]| -> Vec<String> {
+            tags(&profile(pairs)).into_iter().map(|t| t.text).collect()
+        };
+        assert_eq!(texts(&[("-ngl", "999"), ("--n-cpu-moe", "24")]), ["ngl 999", "MoE CPU ×24"]);
+        // --cpu-moe couvre toutes les couches : N n'apporte rien de plus.
+        assert_eq!(texts(&[("--cpu-moe", "on"), ("--n-cpu-moe", "24")]), ["MoE CPU"]);
     }
 
     #[test]

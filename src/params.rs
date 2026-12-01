@@ -154,7 +154,20 @@ impl Group {
 }
 
 /// Listes préenregistrées communes.
-const NGL: &[&str] = &["0", "8", "16", "24", "32", "40", "48", "64", "80", "99", "999"];
+/// `auto` : llama-server choisit (et `--fit` peut alors répartir le modèle,
+/// experts MoE compris) ; `all` : toutes les couches.
+const NGL: &[&str] = &[
+    "0", "8", "16", "24", "32", "40", "48", "64", "80", "99", "999", "auto", "all",
+];
+/// Couches dont les experts MoE restent sur le CPU (`--n-cpu-moe`) : de un en
+/// un jusqu'à 48 (Qwen3-Next, Qwen3-30B-A3B, gpt-oss-120b…), puis les tailles
+/// des plus gros modèles (61 DeepSeek, 92 GLM-4.5, 94 Qwen3-235B).
+const N_CPU_MOE: &[&str] = &[
+    "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17",
+    "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33",
+    "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47", "48", "52",
+    "56", "61", "64", "72", "80", "92", "94", "99",
+];
 const PARALLEL: &[&str] = &["-1", "1", "2", "3", "4", "6", "8", "12", "16", "32"];
 /// 0 = contexte prévu par le modèle (valeur par défaut de llama-server).
 /// Grille sans trou : paliers usuels jusqu'à 32768, puis tous les 4096
@@ -174,6 +187,12 @@ const ON_OFF_AUTO: &[&str] = &["on", "off", "auto"];
 pub const CACHE_TYPES: &[&str] = &[
     "f32", "f16", "bf16", "q8_0", "q5_1", "q5_0", "q4_1", "q4_0", "iq4_nl",
 ];
+/// Modes de chargement de `--load-mode` (apparu en b10105, remplace `--no-mmap`
+/// et `--mlock` retirés en b10875).
+const LOAD_MODE: &[&str] = &["auto", "none", "mmap", "mlock", "mmap+mlock", "dio"];
+/// Premier build llama.cpp qui accepte `--load-mode` (`e6dd0e29a`). En deçà,
+/// l'option est retraduite en `--no-mmap` / `--mlock` / `--direct-io`.
+pub const LOAD_MODE_BUILD: u32 = 10105;
 const BATCH: &[&str] = &["64", "128", "256", "512", "1024", "2048", "4096", "8192"];
 const UBATCH: &[&str] = &["16", "32", "64", "128", "256", "512", "1024", "2048"];
 const TEMP: &[&str] = &[
@@ -238,9 +257,41 @@ pub static PARAMS: &[ParamDef] = &[
         label: "GPU Layers",
         presets: NGL,
         default: "999",
-        help_fr: "Nombre de couches déchargées sur le GPU (999 = tout).",
-        help_en: "Layers offloaded to the GPU (999 = all).",
+        help_fr: "Nombre de couches déchargées sur le GPU (999 ou all = tout). auto, ou \
+                  désactivé : llama-server ajuste lui-même la répartition à la mémoire \
+                  (--fit), experts MoE compris ; un nombre fixé désactive cet ajustement.",
+        help_en: "Layers offloaded to the GPU (999 or all = all of them). auto, or disabled: \
+                  llama-server fits the split to the memory itself (--fit), MoE experts \
+                  included; a fixed number turns that off.",
         aliases: &["--gpu-layers", "--n-gpu-layers"],
+        ..BASE
+    },
+    ParamDef {
+        name: "--cpu-moe",
+        label: "CPU MoE",
+        kind: Kind::Flag,
+        help_fr: "Modèles MoE : garde les poids de tous les experts en RAM, sur le CPU ; le \
+                  reste (attention, cache KV) va sur le GPU avec GPU Layers à 999. Permet de \
+                  lancer un MoE plus gros que la VRAM (Qwen3-Next-80B-A3B…).",
+        help_en: "MoE models: keeps every expert's weights in RAM, on the CPU; the rest \
+                  (attention, KV cache) goes to the GPU with GPU Layers at 999. Runs a MoE \
+                  larger than the VRAM (Qwen3-Next-80B-A3B…).",
+        aliases: &["-cmoe"],
+        ..BASE
+    },
+    ParamDef {
+        name: "--n-cpu-moe",
+        label: "N CPU MoE",
+        presets: N_CPU_MOE,
+        help_fr: "Modèles MoE : garde sur le CPU les experts des N premières couches seulement, \
+                  le reste sur le GPU. Plus rapide que CPU MoE quand une partie des experts \
+                  tient en VRAM : baisser N tant que le modèle se charge. Le nombre de \
+                  couches du modèle figure dans l'onglet Modèles.",
+        help_en: "MoE models: keeps on the CPU the experts of the first N layers only, the \
+                  rest on the GPU. Faster than CPU MoE when part of the experts fits in VRAM: \
+                  lower N as long as the model still loads. The model's layer count is in \
+                  the Models tab.",
+        aliases: &["-ncmoe"],
         ..BASE
     },
     ParamDef {
@@ -346,22 +397,21 @@ pub static PARAMS: &[ParamDef] = &[
         ..BASE
     },
     ParamDef {
-        name: "--no-mmap",
-        label: "No mmap",
-        kind: Kind::Flag,
-        help_fr: "Charge le modèle en RAM au lieu de le mapper.",
-        help_en: "Load the model into RAM instead of memory-mapping it.",
+        name: "--load-mode",
+        label: "Load Mode",
+        presets: LOAD_MODE,
+        help_fr: "Chargement du modèle en RAM : auto (mmap si supporté), none (lecture en RAM, \
+                  remplace --no-mmap), mmap, mlock (chargé et verrouillé en RAM, empêche le \
+                  swap), mmap+mlock (mmap + verrouillé en RAM), dio (DirectIO). Pour les \
+                  versions de llama.cpp antérieures à b10105, converti automatiquement en \
+                  --no-mmap / --mlock.",
+        help_en: "How the model is loaded into RAM: auto (mmap when supported), none (read \
+                  into RAM, replaces --no-mmap), mmap, mlock (loaded and locked in RAM, \
+                  prevents swapping), mmap+mlock (mmap + locked in RAM), dio (DirectIO). \
+                  Automatically converted to --no-mmap / --mlock for llama.cpp builds older \
+                  than b10105.",
         group: Group::Memory,
-        off_aliases: &["--mmap"],
-        ..BASE
-    },
-    ParamDef {
-        name: "--mlock",
-        label: "mlock",
-        kind: Kind::Flag,
-        help_fr: "Verrouille le modèle en RAM (empêche le swap).",
-        help_en: "Lock the model in RAM (prevents swapping).",
-        group: Group::Memory,
+        aliases: &["-lm"],
         ..BASE
     },
     // ---------------- Échantillonnage ----------------
@@ -688,11 +738,48 @@ fn active(states: &[ParamState]) -> impl Iterator<Item = (&'static ParamDef, Opt
         })
 }
 
+/// Équivalent de `--load-mode` pour une version de llama.cpp antérieure à
+/// [`LOAD_MODE_BUILD`] : `None` si la version accepte `--load-mode` (ou si son
+/// numéro n'est pas connu).
+fn legacy_load_mode_flags(value: &str, build: Option<u32>) -> Option<&'static [&'static str]> {
+    if !build.is_some_and(|b| b < LOAD_MODE_BUILD) {
+        return None;
+    }
+    match value {
+        "auto" => Some(&[]),
+        "none" => Some(&["--no-mmap"]),
+        "mmap" => Some(&["--mmap"]),
+        "mlock" => Some(&["--no-mmap", "--mlock"]),
+        "mmap+mlock" => Some(&["--mlock"]),
+        "dio" => Some(&["--direct-io"]),
+        _ => None,
+    }
+}
+
 /// Arguments passés à `llama-server` : le catalogue, puis les options
 /// importées hors catalogue, transmises telles quelles.
+#[cfg(test)]
 pub fn build_args(states: &[ParamState], extra: &[Vec<String>]) -> Vec<String> {
+    build_args_for(states, extra, None)
+}
+
+/// Arguments adaptés au numéro de build `build` de `llama-server` quand une
+/// option a changé de forme dans llama.cpp (`--load-mode` avant b10105).
+pub fn build_args_for(
+    states: &[ParamState],
+    extra: &[Vec<String>],
+    build: Option<u32>,
+) -> Vec<String> {
     let mut args = Vec::new();
     for (d, value) in active(states) {
+        if d.name == "--load-mode" {
+            if let Some(v) = value {
+                if let Some(flags) = legacy_load_mode_flags(v, build) {
+                    args.extend(flags.iter().map(|s| (*s).to_string()));
+                    continue;
+                }
+            }
+        }
         args.push(d.name.to_string());
         if let Some(v) = value {
             args.push(v.to_string());
@@ -721,6 +808,7 @@ pub struct Command<'a> {
     pub port: &'a str,
     pub states: &'a [ParamState],
     pub extra: &'a [Vec<String>],
+    pub build: Option<u32>,
 }
 
 /// Continuation de ligne du terminal du système : `^` pour cmd.exe, `\` pour
@@ -747,6 +835,14 @@ impl Command<'_> {
             format!("-m {}", quote_if_needed(self.model)),
         ];
         for (d, value) in active(self.states) {
+            if d.name == "--load-mode" {
+                if let Some(v) = value {
+                    if let Some(flags) = legacy_load_mode_flags(v, self.build) {
+                        out.extend(flags.iter().map(|s| (*s).to_string()));
+                        continue;
+                    }
+                }
+            }
             out.push(match value {
                 Some(v) if d.secret && masked => format!("{} {}", d.name, mask(v)),
                 Some(v) => format!("{} {}", d.name, quote_if_needed(v)),
@@ -780,17 +876,50 @@ pub fn to_map(states: &[ParamState]) -> BTreeMap<String, String> {
     m
 }
 
+/// Applique des paires enregistrées (`config.json` ou profil) à `states` déjà
+/// vidés, en migrant les anciens drapeaux `--no-mmap` et `--mlock` vers
+/// `--load-mode`.
+pub fn apply_saved<'a>(
+    states: &mut [ParamState],
+    entries: impl IntoIterator<Item = (&'a str, &'a str)>,
+) {
+    let mut has_load_mode = false;
+    let mut no_mmap = false;
+    let mut mlock = false;
+    for (k, v) in entries {
+        if let Some(i) = index_of(k) {
+            states[i].adopt(v);
+            if k == "--load-mode" && !v.trim().is_empty() {
+                has_load_mode = true;
+            }
+        } else if !v.trim().is_empty() {
+            match k {
+                "--no-mmap" => no_mmap = true,
+                "--mlock" => mlock = true,
+                _ => {}
+            }
+        }
+    }
+    if !has_load_mode {
+        let migrated = match (no_mmap, mlock) {
+            (true, true) => Some("mlock"),
+            (true, false) => Some("none"),
+            (false, true) => Some("mmap+mlock"),
+            (false, false) => None,
+        };
+        if let (Some(mode), Some(i)) = (migrated, index_of("--load-mode")) {
+            states[i].adopt(mode);
+        }
+    }
+}
+
 /// Applique un profil : tout ce qui n'y figure pas est désactivé.
 pub fn from_map(map: &BTreeMap<String, String>) -> Vec<ParamState> {
     let mut states = default_states();
     for st in states.iter_mut() {
         st.value.clear();
     }
-    for (k, v) in map {
-        if let Some(i) = index_of(k) {
-            states[i].adopt(v);
-        }
-    }
+    apply_saved(&mut states, map.iter().map(|(k, v)| (k.as_str(), v.as_str())));
     states
 }
 
@@ -895,6 +1024,7 @@ mod tests {
             port: "8080",
             states,
             extra,
+            build: None,
         }
     }
 
@@ -954,6 +1084,47 @@ mod tests {
     #[test]
     fn flags_take_no_value_on_the_command_line() {
         assert_eq!(build_args(&only("--jinja", "on"), &[]), ["--jinja"]);
+    }
+
+    #[test]
+    fn moe_options_are_in_the_catalog() {
+        // Issue #2 : sans elles, un gros MoE (Qwen3-Next-80B-A3B) ne se lançait
+        // que par une option hors catalogue.
+        assert_eq!(resolve("-cmoe"), index_of("--cpu-moe").map(Resolved::Param));
+        assert_eq!(resolve("-ncmoe"), index_of("--n-cpu-moe").map(Resolved::Param));
+        assert_eq!(build_args(&only("--cpu-moe", "on"), &[]), ["--cpu-moe"]);
+        assert_eq!(build_args(&only("--n-cpu-moe", "30"), &[]), ["--n-cpu-moe", "30"]);
+        let ngl = &PARAMS[index_of("-ngl").unwrap()];
+        assert!(ngl.presets.contains(&"auto") && ngl.presets.contains(&"all"));
+    }
+
+    #[test]
+    fn load_mode_migrates_legacy_flags_and_old_builds() {
+        let map_of = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+            pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+        };
+        assert_eq!(to_map(&from_map(&map_of(&[("--no-mmap", "on")])))["--load-mode"], "none");
+        assert_eq!(to_map(&from_map(&map_of(&[("--mlock", "on")])))["--load-mode"], "mmap+mlock");
+        assert_eq!(
+            to_map(&from_map(&map_of(&[("--no-mmap", "on"), ("--mlock", "on")])))["--load-mode"],
+            "mlock"
+        );
+        // Un --load-mode déjà enregistré prévaut sur d'anciennes clés résiduelles.
+        assert_eq!(
+            to_map(&from_map(&map_of(&[("--load-mode", "dio"), ("--no-mmap", "on")])))["--load-mode"],
+            "dio"
+        );
+
+        // Builds récents ou inconnus : --load-mode tel quel ; avant b10105 : anciens drapeaux.
+        let mlock = only("--load-mode", "mlock");
+        assert_eq!(build_args_for(&mlock, &[], Some(12342)), ["--load-mode", "mlock"]);
+        assert_eq!(build_args_for(&mlock, &[], None), ["--load-mode", "mlock"]);
+        assert_eq!(build_args_for(&mlock, &[], Some(9500)), ["--no-mmap", "--mlock"]);
+        assert_eq!(build_args_for(&only("--load-mode", "none"), &[], Some(9500)), ["--no-mmap"]);
+        assert_eq!(build_args_for(&only("--load-mode", "mmap+mlock"), &[], Some(9500)), ["--mlock"]);
+        assert!(build_args_for(&only("--load-mode", "auto"), &[], Some(9500)).is_empty());
+        let old_cmd = Command { build: Some(9500), ..command(&mlock, &[]) }.one_line(false);
+        assert!(old_cmd.ends_with("--no-mmap --mlock"), "{old_cmd}");
     }
 
     #[test]
@@ -1101,10 +1272,18 @@ mod tests {
         if let Some(arg) = column.split(' ').next_back().filter(|a| a.contains(',') && !a.starts_with('-')) {
             push_list(&mut out, arg, &[',']);
         }
+        let mut in_allowed = false;
         for line in text.lines() {
             let l = line.trim();
             if let Some(rest) = l.strip_prefix("allowed values:") {
                 push_list(&mut out, rest, &[',']);
+                in_allowed = l.ends_with(',');
+                continue;
+            }
+            if in_allowed {
+                push_list(&mut out, l, &[',']);
+                in_allowed = l.ends_with(',');
+                continue;
             }
             // `- nom: description`
             if let Some(rest) = l.strip_prefix("- ") {

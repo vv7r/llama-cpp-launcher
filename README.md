@@ -45,7 +45,7 @@ downloads, live statistics and GPU power tracking.
 ## Features
 
 **Launch llama-server**
-- 35 options in 7 groups (performance, memory/cache, sampling, speculative
+- 36 options in 7 groups (performance, memory/cache, sampling, speculative
   decoding, template, multimodal, server), each with a tooltip explaining what
   it does. Names, aliases and values are checked against real
   `llama-server --help` output.

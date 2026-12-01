@@ -4,6 +4,29 @@ All notable changes to llama.cpp launcher. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [semantic versioning](https://semver.org/).
 
+## [1.1.2] - 2026-12-02
+
+### Added
+
+- **MoE offload options** ([#2](https://github.com/vv7r/llama-cpp-launcher/issues/2)):
+  `--cpu-moe` (keep every expert's weights in RAM, on the CPU) and
+  `--n-cpu-moe N` (only the experts of the first N layers), in the Performance
+  group, so a Mixture-of-Experts model larger than the VRAM
+  (Qwen3-Next-80B-A3B…) can run with the rest of the model on the GPU. Profile
+  cards show them (`MoE CPU`, `MoE CPU ×24`).
+- **GPU Layers `auto` and `all`**: `auto` lets llama-server fit the split to
+  the memory itself (`--fit`, MoE experts included), which a fixed number turns
+  off.
+
+### Fixed
+
+- **`--no-mmap` and `--mlock` rejected by recent llama.cpp builds**: llama.cpp
+  removed both flags in b10875 in favour of `-lm, --load-mode`. The Memory /
+  Cache group now exposes `Load Mode` (`auto`, `none`, `mmap`, `mlock`,
+  `mmap+mlock`, `dio`); saved configs, profiles and imported commands using
+  `--no-mmap`, `--mlock` or `--direct-io` migrate automatically, and builds
+  older than b10105 still receive the legacy flags.
+
 ## [1.1.1] - 2026-10-30
 
 ### Added

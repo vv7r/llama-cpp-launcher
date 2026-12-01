@@ -101,14 +101,14 @@ filtrées ; un modèle scindé affiche la taille de toutes ses parties), l'hôte
 et le port.
 
 ### Paramètres de lancement
-35 options réparties en sept groupes, chacune avec sa liste de valeurs et une
+36 options réparties en sept groupes, chacune avec sa liste de valeurs et une
 infobulle. Noms, alias et valeurs sont vérifiés contre `llama-server --help`
 (voir *Compilation*). Le compteur d'options actives est affiché par groupe.
 
 | Groupe | Options |
 |---|---|
-| Performance | `-ngl`, `--threads`, `--parallel`, `--batch-size`, `--ubatch-size`, `--split-mode`, `--numa` |
-| Mémoire / Cache | `--ctx-size`, `--flash-attn`, `--cache-type-k`, `--cache-type-v`, `--no-mmap`, `--mlock` |
+| Performance | `-ngl`, `--cpu-moe`, `--n-cpu-moe`, `--threads`, `--parallel`, `--batch-size`, `--ubatch-size`, `--split-mode`, `--numa` |
+| Mémoire / Cache | `--ctx-size`, `--flash-attn`, `--cache-type-k`, `--cache-type-v`, `--load-mode` |
 | Échantillonnage | `--temp`, `--top-p`, `--top-k`, `--min-p`, `--presence-penalty`, `--frequency-penalty`, `--repeat-penalty`, `--n-predict`, `--pooling` |
 | Spéculation | `--spec-type`, `--spec-draft-n-max`, `--spec-draft-p-min`, `--cache-type-k-draft`, `--cache-type-v-draft` |
 | Template | `--jinja`, `--chat-template-kwargs`, `--reasoning-format`, `--reasoning-effort` |
@@ -138,7 +138,7 @@ multi-lignes ou la version sur une seule ligne.
 ### Profils
 Affichés comme une liste de conversations, le plus récent en haut. Chaque
 carte montre le nom, le modèle et la version mémorisés, des tags résumant les
-réglages clés — le **contexte** (`ctx 64k`) mis en avant, puis `ngl`, cache KV,
+réglages clés — le **contexte** (`ctx 64k`) mis en avant, puis `ngl`, experts MoE sur CPU, cache KV,
 flash attention, parallélisme, spéculation (et son cache), effort et format de
 raisonnement, vision, température, top-p / top-k / min-p, jinja, clé API — et un pied
 avec le nombre d'options, l'adresse et une date relative (« il y a 5 min »,

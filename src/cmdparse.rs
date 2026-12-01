@@ -35,6 +35,8 @@ fn is_option(token: &str) -> bool {
 pub fn parse(input: &str) -> Imported {
     let tokens = tokenize(input);
     let mut out = Imported::default();
+    let mut legacy_mmap: Option<bool> = None;
+    let mut legacy_mlock = false;
 
     let mut i = 0;
     while i < tokens.len() {
@@ -66,9 +68,40 @@ pub fn parse(input: &str) -> Imported {
             "-m" | "--model" => out.model = value,
             "--host" => out.host = value,
             "--port" => out.port = value,
+            // Anciens drapeaux remplacés par `--load-mode` dans llama.cpp
+            // (retirés en b10875) : convertis à l'import pour ne pas échouer
+            // sur les versions récentes.
+            "--no-mmap" | "-ndio" | "--no-direct-io" => {
+                consumed = 1;
+                legacy_mmap = Some(false);
+                let mode = if legacy_mlock { "mlock" } else { "none" };
+                out.params.insert("--load-mode".to_string(), mode.to_string());
+            }
+            "--mmap" => {
+                consumed = 1;
+                legacy_mmap = Some(true);
+                let mode = if legacy_mlock { "mmap+mlock" } else { "mmap" };
+                out.params.insert("--load-mode".to_string(), mode.to_string());
+            }
+            "--mlock" => {
+                consumed = 1;
+                legacy_mlock = true;
+                let mode = if legacy_mmap == Some(true) { "mmap+mlock" } else { "mlock" };
+                out.params.insert("--load-mode".to_string(), mode.to_string());
+            }
+            "-dio" | "--direct-io" => {
+                consumed = 1;
+                legacy_mmap = None;
+                legacy_mlock = false;
+                out.params.insert("--load-mode".to_string(), "dio".to_string());
+            }
             _ => match params::resolve(&opt) {
                 Some(Resolved::Param(idx)) => {
                     let def = params::def(idx);
+                    if def.name == "--load-mode" {
+                        legacy_mmap = None;
+                        legacy_mlock = false;
+                    }
                     let v = match def.kind {
                         // Un drapeau n'a jamais de valeur : on rend le jeton
                         // suivant au parseur s'il en a pris un.
@@ -274,10 +307,27 @@ mod tests {
 
     #[test]
     fn negative_forms_disable_flags() {
-        let got = parse("--no-jinja --mmap --mmproj-offload");
+        let got = parse("--no-jinja --mmproj-offload");
         assert!(got.unknown.is_empty());
-        for flag in ["--jinja", "--no-mmap", "--no-mmproj-offload"] {
+        for flag in ["--jinja", "--no-mmproj-offload"] {
             assert_eq!(got.params.get(flag).map(String::as_str), Some(""), "{flag}");
+        }
+    }
+
+    #[test]
+    fn legacy_mmap_mlock_and_dio_import_as_load_mode() {
+        for (cmd, expected) in [
+            ("--no-mmap -ngl 999", "none"),
+            ("--mmap -ngl 999", "mmap"),
+            ("--mlock -ngl 999", "mlock"),
+            ("--no-mmap --mlock -ngl 999", "mlock"),
+            ("--mmap --mlock -ngl 999", "mmap+mlock"),
+            ("--direct-io -ngl 999", "dio"),
+            ("-lm mlock", "mlock"),
+        ] {
+            let got = parse(cmd);
+            assert!(got.unknown.is_empty(), "{cmd}: {:?}", got.unknown);
+            assert_eq!(got.params.get("--load-mode").map(String::as_str), Some(expected), "{cmd}");
         }
     }
 
